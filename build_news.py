@@ -31,7 +31,7 @@ from zoneinfo import ZoneInfo
 # ---------------------------------------------------------------- settings
 
 TOPICS = ["Models & Tools", "Business", "Policy & Safety", "Research"]
-PAGES = 4                    # AI News pages on the display
+PAGES = 4                    # sets of three stories that take turns on the display
 SLOTS = ("lead", "top", "bottom")
 TOTAL = PAGES * len(SLOTS)   # stories in one edition
 
@@ -486,6 +486,24 @@ def lay_out(chosen: list[dict], previous: dict[str, str]) -> dict[str, dict]:
     return layout
 
 
+def current_page(layout: dict[str, dict], now: datetime) -> int:
+    """Which set of three the display shows now.
+
+    A big story that just broke goes first. Otherwise the sets take turns, in
+    an order that differs from the last one whether the display comes back
+    after 30 minutes or, when it alternates with another page, after an hour.
+    """
+    fresh = [
+        (score(layout[f"{p}.lead"], now), p) for p in range(PAGES)
+        if layout[f"{p}.lead"]["importance"] >= 8
+        and now - parse_time(layout[f"{p}.lead"]["first_seen"]) <= timedelta(minutes=45)
+    ]
+    if fresh and len(fresh) < PAGES:
+        return max(fresh)[1]
+    turn = int(now.timestamp() // 1800)
+    return (turn // 2 + (turn % 2) * (PAGES // 2)) % PAGES
+
+
 def edition(layout: dict[str, dict], now: datetime) -> dict:
     local = now.astimezone(TIMEZONE)
     clock = local.strftime("%I:%M %p").lstrip("0")
@@ -501,7 +519,8 @@ def edition(layout: dict[str, dict], now: datetime) -> dict:
             }
         pages.append(page)
     return {"updated": f"Updated {local:%b} {local.day}, {clock}",
-            "updated_utc": now.isoformat(timespec="seconds"), "pages": pages}
+            "updated_utc": now.isoformat(timespec="seconds"),
+            "now": pages[current_page(layout, now)], "pages": pages}
 
 
 # --------------------------------------------------------------------- run

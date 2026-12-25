@@ -139,6 +139,26 @@ class Build(unittest.TestCase):
         self.assertEqual(news["pages"][0]["lead"]["topic"], "Policy & Safety")
 
 
+class Turns(unittest.TestCase):
+    def layout(self, **first):
+        old = (NOW - timedelta(hours=5)).isoformat()
+        return {f"{p}.lead": {"importance": 8, "first_seen": old, "time": old} | first.get(f"p{p}", {})
+                for p in range(b.PAGES)}
+
+    def test_every_set_is_seen_at_30_and_at_60_minutes(self):
+        for minutes in (30, 60):
+            for start in (0, 30):
+                shown = [b.current_page(self.layout(), NOW + timedelta(minutes=start + minutes * n))
+                         for n in range(9)]
+                self.assertTrue(all(x != y for x, y in zip(shown, shown[1:])), shown)
+                self.assertEqual(set(shown), set(range(b.PAGES)))
+
+    def test_breaking_news_goes_first(self):
+        for page in range(b.PAGES):
+            layout = self.layout(**{f"p{page}": {"first_seen": NOW.isoformat(), "time": NOW.isoformat()}})
+            self.assertEqual(b.current_page(layout, NOW), page)
+
+
 class Gemini(unittest.TestCase):
     def test_falls_back_to_the_next_model(self):
         answers = [b.GeminiError("HTTP 429"), {"stories": []}]
