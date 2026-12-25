@@ -49,7 +49,7 @@ One ticker per line, with an optional name after a comma. A line ending in a col
 - `TWELVE_DATA_API_KEY`: a free Basic key from twelvedata.com, for personal use only.
 - `SENSECRAFT_API_KEY`: shown in the SenseCraft designer under **Data > Push to SenseCraft**.
 
-`build_stocks.py` runs every 30 minutes around US market hours and sends the table straight to the display. Prices are not
+`build_stocks.py` runs every 15 minutes around US market hours and sends the table straight to the display. Prices are not
 stored in this repository or printed in its logs, because the free plan does not allow publishing
 them. The free plan also has no raw index levels, so indices are shown through the funds that follow
 them (SPY for the S&P 500, and so on). Prices can be late or wrong, so check before relying on them.

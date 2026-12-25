@@ -2,8 +2,10 @@ name: Update markets
 
 on:
   schedule:
-    # Every 30 minutes around US market hours, Monday to Friday (times are UTC).
-    - cron: "7,37 13-21 * * 1-5"
+    # Every 15 minutes around US market hours, Monday to Friday (times are UTC).
+    # GitHub sometimes skips a run, so this asks twice as often as the display
+    # refreshes. 16 tickers use 576 of the free plan's 800 daily credits.
+    - cron: "7,22,37,52 13-21 * * 1-5"
   workflow_dispatch:
   push:
     branches: [main]

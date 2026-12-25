@@ -2,8 +2,10 @@ name: Build AI news
 
 on:
   schedule:
-    # Every 30 minutes, away from the busy top of the hour (times are UTC).
-    - cron: "11,41 * * * *"
+    # GitHub starts scheduled runs late and sometimes skips them, so ask every
+    # 10 minutes. A run stops early if the last edition is under 25 minutes old,
+    # which gives a new edition about every 30 minutes.
+    - cron: "1,11,21,31,41,51 * * * *"
   workflow_dispatch:
   push:
     branches: [main]
@@ -26,13 +28,20 @@ jobs:
         run: python3 -m unittest test_build_news
 
       - name: Get the last edition
+        id: last
         run: |
           mkdir out
           if git fetch --depth 1 origin data; then
             git show FETCH_HEAD:state.json > out/state.json || rm -f out/state.json
+            age=$(( $(date +%s) - $(git log -1 --format=%ct FETCH_HEAD) ))
+            echo "Last edition is $((age / 60)) minutes old"
+            if [ "$GITHUB_EVENT_NAME" = schedule ] && [ "$age" -lt 1500 ]; then
+              echo "skip=yes" >> "$GITHUB_OUTPUT"
+            fi
           fi
 
       - name: Build
+        if: steps.last.outputs.skip != 'yes'
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODELS: ${{ vars.GEMINI_MODELS }}
@@ -40,6 +49,7 @@ jobs:
 
       # The data branch holds one commit, replaced on every run, so it never grows.
       - name: Publish
+        if: steps.last.outputs.skip != 'yes'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
