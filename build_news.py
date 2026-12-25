@@ -31,8 +31,8 @@ from zoneinfo import ZoneInfo
 # ---------------------------------------------------------------- settings
 
 TOPICS = ["Models & Tools", "Business", "Policy & Safety", "Research"]
-PAGES = 4                    # sets of three stories that take turns on the display
-SLOTS = ("lead", "top", "bottom")
+PAGES = 2                    # sets of six stories that take turns on the display
+SLOTS = ("s1", "s2", "s3", "s4", "s5", "s6")   # left to right, top to bottom
 TOTAL = PAGES * len(SLOTS)   # stories in one edition
 
 TITLE_ASK = 64               # headline length to ask for
@@ -464,12 +464,12 @@ def choose(stories: list[dict], now: datetime) -> list[dict]:
 
 
 def lay_out(chosen: list[dict], previous: dict[str, str]) -> dict[str, dict]:
-    """Give each story a slot such as "0.lead".
+    """Give each story a slot such as "0.s1".
 
     Stories keep the slot they had, so one is not shown twice (or missed)
     when the display moves from page to page between two builds.
     """
-    leads = [f"{p}.lead" for p in range(PAGES)]
+    leads = [f"{p}.s1" for p in range(PAGES)]
     sides = [f"{p}.{slot}" for slot in SLOTS[1:] for p in range(PAGES)]
     layout: dict[str, dict] = {}
     for group, slots in ((chosen[:PAGES], leads), (chosen[PAGES:TOTAL], sides)):
@@ -498,7 +498,7 @@ def lay_out(chosen: list[dict], previous: dict[str, str]) -> dict[str, dict]:
 
 
 def current_page(layout: dict[str, dict], now: datetime, shown: list[int] = ()) -> int:
-    """Which set of three the display shows now.
+    """Which set of six the display shows now.
 
     A big story that just broke leads one edition. Otherwise the sets take turns, in
     an order that differs from the last one whether the display comes back
@@ -506,9 +506,9 @@ def current_page(layout: dict[str, dict], now: datetime, shown: list[int] = ()) 
     The set shown last (the end of `shown`) never comes up twice in a row.
     """
     fresh = [
-        (score(layout[f"{p}.lead"], now), p) for p in range(PAGES)
-        if layout[f"{p}.lead"]["importance"] >= 8
-        and now - parse_time(layout[f"{p}.lead"]["first_seen"]) <= timedelta(minutes=20)
+        (score(layout[f"{p}.s1"], now), p) for p in range(PAGES)
+        if layout[f"{p}.s1"]["importance"] >= 8
+        and now - parse_time(layout[f"{p}.s1"]["first_seen"]) <= timedelta(minutes=20)
     ]
     last = shown[-1] if shown else None
     if fresh and len(fresh) < PAGES and max(fresh)[1] != last:
@@ -532,7 +532,7 @@ def edition(layout: dict[str, dict], now: datetime, page_now: int) -> dict:
             story = layout[f"{p}.{slot}"]
             page[slot] = {
                 "topic": story["topic"], "title": story["title"],
-                "text": story["lead"] if slot == "lead" else story["brief"],
+                "text": story["brief"],
                 "links": story["links"],
             }
         pages.append(page)

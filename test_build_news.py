@@ -91,7 +91,7 @@ class Build(unittest.TestCase):
         items = [item(n, hours=6) for n in range(12)]
         _, state, _ = self.run_build(items, empty(), [draft(n) for n in range(12)])
         news, _, _ = self.run_build(items + [item(99, hours=0)], state, [draft(0, importance=10) | {"title": "Big"}])
-        self.assertIn("Big", [p["lead"]["title"] for p in news["pages"]])
+        self.assertIn("Big", [p["s1"]["title"] for p in news["pages"]])
 
     def test_update_merges_into_the_existing_story(self):
         items = [item(n) for n in range(12)]
@@ -116,10 +116,10 @@ class Build(unittest.TestCase):
         self.assertEqual(len(later["stories"]), 1)
 
     def test_quiet_day_fills_every_slot(self):
-        news, _, _ = self.run_build([item(n) for n in range(4)], empty(), [draft(n) for n in range(4)])
+        news, _, _ = self.run_build([item(n) for n in range(7)], empty(), [draft(n) for n in range(7)])
         self.assertTrue(all(ids(news)))
         for page in news["pages"]:
-            self.assertEqual(len({page[s]["title"] for s in b.SLOTS}), 3)
+            self.assertEqual(len({page[s]["title"] for s in b.SLOTS}), len(b.SLOTS))
 
     def test_failure_keeps_stories_and_retries_items(self):
         items = [item(n) for n in range(12)]
@@ -136,20 +136,22 @@ class Build(unittest.TestCase):
         news, state = b.build(items, empty(), "", NOW)
         self.assertEqual(len(set(ids(news))), b.TOTAL)
         self.assertEqual(state["stories"], [])
-        self.assertEqual(news["pages"][0]["lead"]["topic"], "Policy & Safety")
+        self.assertEqual(news["pages"][0]["s1"]["topic"], "Policy & Safety")
 
 
 class Turns(unittest.TestCase):
     def layout(self, **first):
         old = (NOW - timedelta(hours=5)).isoformat()
-        return {f"{p}.lead": {"importance": 8, "first_seen": old, "time": old} | first.get(f"p{p}", {})
+        return {f"{p}.s1": {"importance": 8, "first_seen": old, "time": old} | first.get(f"p{p}", {})
                 for p in range(b.PAGES)}
 
     def test_every_set_is_seen_at_30_and_at_60_minutes(self):
         for minutes in (30, 60):
             for start in (0, 30):
-                shown = [b.current_page(self.layout(), NOW + timedelta(minutes=start + minutes * n))
-                         for n in range(9)]
+                shown = []
+                for n in range(9):
+                    shown.append(b.current_page(
+                        self.layout(), NOW + timedelta(minutes=start + minutes * n), shown))
                 self.assertTrue(all(x != y for x, y in zip(shown, shown[1:])), shown)
                 self.assertEqual(set(shown), set(range(b.PAGES)))
 
