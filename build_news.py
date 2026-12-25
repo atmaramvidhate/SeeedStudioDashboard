@@ -116,9 +116,17 @@ def parse_time(value) -> datetime | None:
 
 
 def get(url: str) -> bytes:
+    """Fetch a feed, with one more try if the site is slow or briefly down."""
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=25) as response:
-        return response.read(8_000_000)
+    for attempt in (1, 2):
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return response.read(8_000_000)
+        except (urllib.error.URLError, TimeoutError) as error:
+            permanent = isinstance(error, urllib.error.HTTPError) and error.code < 500
+            if attempt == 2 or permanent:
+                raise
+            time.sleep(5)
 
 
 def make_item(source, title, summary, url, when, signal="", **extra) -> dict:
