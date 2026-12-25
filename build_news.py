@@ -38,7 +38,7 @@ TOTAL = PAGES * len(SLOTS)   # stories in one edition
 TITLE_ASK = 64               # headline length to ask for
 TITLE_MAX = 85               # longest headline that fits the boxes
 LEAD_MAX = 290               # main story text
-BRIEF_MAX = 160              # side story text
+BRIEF_MAX = 140              # story text: three lines on the display
 
 STATE_VERSION = 2            # raise this to have every story written again
 CANDIDATE_HOURS = 36         # ignore feed items older than this
