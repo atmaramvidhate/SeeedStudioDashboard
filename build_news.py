@@ -500,14 +500,14 @@ def lay_out(chosen: list[dict], previous: dict[str, str]) -> dict[str, dict]:
 def current_page(layout: dict[str, dict], now: datetime) -> int:
     """Which set of three the display shows now.
 
-    A big story that just broke goes first. Otherwise the sets take turns, in
+    A big story that just broke leads one edition. Otherwise the sets take turns, in
     an order that differs from the last one whether the display comes back
     after 30 minutes or, when it alternates with another page, after an hour.
     """
     fresh = [
         (score(layout[f"{p}.lead"], now), p) for p in range(PAGES)
         if layout[f"{p}.lead"]["importance"] >= 8
-        and now - parse_time(layout[f"{p}.lead"]["first_seen"]) <= timedelta(minutes=45)
+        and now - parse_time(layout[f"{p}.lead"]["first_seen"]) <= timedelta(minutes=20)
     ]
     if fresh and len(fresh) < PAGES:
         return max(fresh)[1]
