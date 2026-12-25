@@ -158,6 +158,15 @@ class Turns(unittest.TestCase):
             layout = self.layout(**{f"p{page}": {"first_seen": NOW.isoformat(), "time": NOW.isoformat()}})
             self.assertEqual(b.current_page(layout, NOW), page)
 
+    def test_no_set_is_shown_twice_in_a_row(self):
+        hot = self.layout(p1={"first_seen": NOW.isoformat(), "time": NOW.isoformat()})
+        for layout in (self.layout(), hot):
+            shown = []
+            for minute in (0, 2, 10, 27, 52, 80, 105, 131):   # runs drift and bunch up
+                shown.append(b.current_page(layout, NOW + timedelta(minutes=minute), shown))
+            self.assertTrue(all(x != y for x, y in zip(shown, shown[1:])), shown)
+            self.assertEqual(set(shown), set(range(b.PAGES)))
+
 
 class Gemini(unittest.TestCase):
     def test_falls_back_to_the_next_model(self):
