@@ -54,6 +54,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           export GIT_INDEX_FILE="$RUNNER_TEMP/data-index"
-          git --work-tree=out add --force news.json state.json
+          git --work-tree=out add --force news.json news.md state.json
           commit=$(git commit-tree "$(git write-tree)" -m "News edition")
           git push --quiet --force origin "$commit:refs/heads/data"

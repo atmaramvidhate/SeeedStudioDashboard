@@ -139,6 +139,20 @@ class Build(unittest.TestCase):
         self.assertEqual(news["pages"][0]["s1"]["topic"], "Policy & Safety")
 
 
+class ReadingPage(unittest.TestCase):
+    def test_lists_every_story_once_with_safe_links(self):
+        news, _ = b.build([item(n) for n in range(b.TOTAL)], empty(), "", NOW)
+        story = news["now"]["s1"]
+        story["title"] = "A [trick](x) <b>"
+        story["links"] = [{"source": "Techmeme", "url": "https://e.com/a_(1)"},
+                          {"source": "X", "url": "javascript:alert(1)"}]
+        page = b.reading_page(news)
+        self.assertEqual(page.count("### "), b.TOTAL)
+        self.assertIn("[Read at Techmeme](<https://e.com/a_(1)>)", page)
+        self.assertIn(r"A \[trick\](x) \<b\>", page)
+        self.assertNotIn("javascript:", page)
+
+
 class Turns(unittest.TestCase):
     def layout(self, **first):
         old = (NOW - timedelta(hours=5)).isoformat()

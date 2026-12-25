@@ -25,9 +25,10 @@ To keep this free, use a key from a Google AI Studio project **without billing t
    MIT Technology Review, Hugging Face Papers and popular Hacker News titles.
 2. Gemini groups items about the same event, drops the noise, gives each story a topic (Models &
    Tools, Business, Policy & Safety, Research) and an importance score, and writes the text to fit.
-3. The 12 best stories form two sets of six that take turns on the display; a big story that
+3. The 12 best stories form three sets of four that take turns on the display; a big story that
    just broke goes first. Scores fade with age, and every topic with real news gets a place.
-4. The result goes to the `data` branch: `news.json` for the display and `state.json`, which
+4. The result goes to the `data` branch: `news.json` for the display, `news.md` (the
+   page behind the QR code, with links to every article) and `state.json`, which
    remembers earlier stories so only new items are sent to Gemini.
 
 If Gemini is unavailable, the last stories stay up. Without a key, the feeds' own summaries are used.

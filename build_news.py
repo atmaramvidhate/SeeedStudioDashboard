@@ -31,14 +31,14 @@ from zoneinfo import ZoneInfo
 # ---------------------------------------------------------------- settings
 
 TOPICS = ["Models & Tools", "Business", "Policy & Safety", "Research"]
-PAGES = 2                    # sets of six stories that take turns on the display
-SLOTS = ("s1", "s2", "s3", "s4", "s5", "s6")   # left to right, top to bottom
+PAGES = 3                    # sets of four stories that take turns on the display
+SLOTS = ("s1", "s2", "s3", "s4")   # left to right, top to bottom
 TOTAL = PAGES * len(SLOTS)   # stories in one edition
 
 TITLE_ASK = 64               # headline length to ask for
 TITLE_MAX = 85               # longest headline that fits the boxes
 LEAD_MAX = 290               # main story text
-BRIEF_MAX = 140              # story text: three lines on the display
+BRIEF_MAX = 130              # story text: up to four lines on the display
 
 STATE_VERSION = 2            # raise this to have every story written again
 CANDIDATE_HOURS = 36         # ignore feed items older than this
@@ -498,7 +498,7 @@ def lay_out(chosen: list[dict], previous: dict[str, str]) -> dict[str, dict]:
 
 
 def current_page(layout: dict[str, dict], now: datetime, shown: list[int] = ()) -> int:
-    """Which set of six the display shows now.
+    """Which set of four the display shows now.
 
     A big story that just broke leads one edition. Otherwise the sets take turns, in
     an order that differs from the last one whether the display comes back
@@ -532,13 +532,41 @@ def edition(layout: dict[str, dict], now: datetime, page_now: int) -> dict:
             story = layout[f"{p}.{slot}"]
             page[slot] = {
                 "topic": story["topic"], "title": story["title"],
-                "text": story["brief"],
+                "text": story["brief"], "more": story["lead"],
                 "links": story["links"],
             }
         pages.append(page)
     return {"updated": f"Updated {local:%b} {local.day}, {clock}",
             "updated_utc": now.isoformat(timespec="seconds"),
             "now": pages[page_now], "pages": pages}
+
+
+def reading_page(news: dict) -> str:
+    """The page behind the QR code: every story with links to the articles."""
+    def plain(text: str) -> str:
+        return re.sub(r"([\\`*_\[\]<>#|~])", r"\\\1", text)
+
+    lines = ["# AI News", "", news["updated"], "", "## On the display", ""]
+    done = set()
+    for n, page in enumerate([news["now"], *news["pages"]]):
+        if n == 1:
+            lines += ["## More stories", ""]
+        for story in page.values():
+            if story["title"] in done:
+                continue
+            done.add(story["title"])
+            links, seen = [], set()
+            for link in story["links"]:
+                url = link["url"]
+                if url in seen or not re.match(r"https?://[^\s<>]+$", url) or len(links) == 3:
+                    continue
+                seen.add(url)
+                # Kagi News links go straight to the publisher, whose name is not in the feed.
+                name = "the article" if link["source"] == "Kagi News" else plain(link["source"])
+                links.append(f"[Read {name if name == 'the article' else 'at ' + name}](<{url}>)")
+            lines += [f"### {plain(story['title'])}", "", f"*{story['topic']}*", "",
+                      plain(story["more"]), "", " · ".join(links), ""]
+    return "\n".join(lines)
 
 
 # --------------------------------------------------------------------- run
@@ -615,6 +643,7 @@ def main() -> None:
     news, state = build(items, load_state(out / "state.json"),
                         os.environ.get("GEMINI_API_KEY", "").strip(), now)
     (out / "news.json").write_text(json.dumps(news, ensure_ascii=False, indent=1) + "\n")
+    (out / "news.md").write_text(reading_page(news) + "\n")
     (out / "state.json").write_text(json.dumps(state, ensure_ascii=False) + "\n")
     for n, page in enumerate(news["pages"], 1):
         for slot in SLOTS:
