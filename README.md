@@ -38,18 +38,18 @@ with fields such as `now.lead.title`, `now.top.text` and `updated`.
 
 ## Markets
 
-A table of up to 8 US funds or stocks: price, change, open, previous close, the day's high and low,
-the 52-week high and low, and where the price sits in that range (0% is the low, 100% the high).
+Two columns of up to 8 tickers each, with the price and the day's change.
 
 **Change the tickers:** open [`tickers.txt`](tickers.txt) on GitHub, tap the pencil, edit, and commit.
-One ticker per line, with an optional name after a comma. The display follows on its next refresh.
+One ticker per line, with an optional name after a comma. A line ending in a colon, such as
+`Stocks:`, starts a column. The display follows on its next refresh.
 
 **Set up:** add two more repository secrets, the same way as the Gemini key:
 
 - `TWELVE_DATA_API_KEY`: a free Basic key from twelvedata.com, for personal use only.
 - `SENSECRAFT_API_KEY`: shown in the SenseCraft designer under **Data > Push to SenseCraft**.
 
-`build_stocks.py` runs every 30 minutes and sends the table straight to the display. Prices are not
+`build_stocks.py` runs every 30 minutes around US market hours and sends the table straight to the display. Prices are not
 stored in this repository or printed in its logs, because the free plan does not allow publishing
 them. The free plan also has no raw index levels, so indices are shown through the funds that follow
 them (SPY for the S&P 500, and so on). Prices can be late or wrong, so check before relying on them.

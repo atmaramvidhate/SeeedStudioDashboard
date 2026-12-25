@@ -20,24 +20,38 @@ def quote(close="701.25", previous="696.72", **extra):
 
 
 class Tickers(unittest.TestCase):
-    def test_names_comments_and_spacing(self):
-        tickers, problems = b.parse_tickers("\ufeff# hi\n\n spy , S&P  500 \nvti # note\nbrk.b\n")
-        self.assertEqual(tickers, [("SPY", "S&P 500"), ("VTI", ""), ("BRK.B", "")])
+    def test_two_titled_columns(self):
+        columns, problems = b.parse_tickers(
+            "\ufeff# hi\nIndices:\n spy , S&P  500 \nvti # note\n\n Stocks :\nbrk.b\naapl\nAAPL\n")
+        self.assertEqual(columns, [("Indices", [("SPY", "S&P 500"), ("VTI", "")]),
+                                   ("Stocks", [("BRK.B", ""), ("AAPL", "")])])
         self.assertEqual(problems, [])
 
+    def test_plain_list_fills_left_then_right(self):
+        columns, _ = b.parse_tickers("\n".join(f"T{n}" for n in range(10)))
+        self.assertEqual([len(t) for _, t in columns], [8, 2])
+
+    def test_too_many_is_reported(self):
+        columns, problems = b.parse_tickers("A:\n" + "\n".join(f"T{n}" for n in range(9)) + "\nB:\nX\nC:\nY")
+        self.assertEqual([len(t) for _, t in columns], [8, 2])
+        self.assertEqual(problems, ["No room for 1 more (8 per column)"])
+
     def test_index_names_become_funds(self):
-        tickers, _ = b.parse_tickers("^SPX\n$NDX\nDow Jones\nS&P 500\nRUT\nIXIC")
-        self.assertEqual([t for t, _ in tickers], ["SPY", "QQQ", "DIA", "IWM", "ONEQ"])
+        columns, _ = b.parse_tickers("^SPX\n$NDX\nDow Jones\nS&P 500\nRUT\nIXIC")
+        self.assertEqual([t for t, _ in columns[0][1]], ["SPY", "QQQ", "DIA", "IWM", "ONEQ"])
 
     def test_bad_input_is_reported_and_never_used(self):
-        tickers, problems = b.parse_tickers("SPY&apikey=x\n../etc\nVIX\nAAPL")
-        self.assertEqual(tickers, [("AAPL", "")])
+        columns, problems = b.parse_tickers("SPY&apikey=x\n../etc\nVIX\nAAPL")
+        self.assertEqual(columns[0][1], [("AAPL", "")])
         self.assertEqual(len(problems), 3)
 
-    def test_at_most_eight(self):
-        tickers, problems = b.parse_tickers("\n".join(f"T{n}" for n in range(10)))
-        self.assertEqual(len(tickers), 8)
-        self.assertIn("first 8 of 10", problems[0])
+    def test_the_real_list(self):
+        text = (b.Path(b.__file__).parent / "tickers.txt").read_text()
+        columns, problems = b.parse_tickers(text)
+        self.assertEqual(problems, [])
+        for _, tickers in columns:
+            for symbol, name in tickers:
+                self.assertNotIn("…", b.make_row(symbol, name, None)["name"])
 
 
 class Quotes(unittest.TestCase):
@@ -60,33 +74,48 @@ class Quotes(unittest.TestCase):
                     b.fetch(["SPY", "QQQ"], "k")
 
 
-class Table(unittest.TestCase):
-    def test_row(self):
-        row = b.make_row("SPY", "", quote())
-        self.assertEqual((row["name"], row["price"], row["change"], row["change_pct"]),
-                         ("S&P 500", "701.25", "+4.53", "+0.65%"))
-        self.assertEqual((row["open"], row["prev_close"], row["range_52w"]), ("697.00", "696.72", "95%"))
+    def test_batches_stay_within_the_minute_limit(self):
+        symbols = [f"T{n}" for n in range(13)]
+        with mock.patch.object(b, "fetch", side_effect=lambda s, k: {x: quote() for x in s}) as fetch, \
+                mock.patch.object(b.time, "sleep") as sleep:
+            self.assertEqual(len(b.fetch_all(symbols, "k")), 13)
+        self.assertEqual([len(c[0][0]) for c in fetch.call_args_list], [8, 5])
+        sleep.assert_called_once_with(b.MINUTE)
 
-    def test_falls_and_gaps(self):
-        row = b.make_row("X", "", quote(close="0.0421", previous="0.05", open=None, fifty_two_week=None))
-        self.assertEqual((row["change"], row["change_pct"]), ("−0.0079", "−15.80%"))
-        self.assertEqual((row["open"], row["high_52w"], row["range_52w"]), ("–", "–", "–"))
+    def test_one_retry_then_failure(self):
+        with mock.patch.object(b, "fetch", side_effect=b.ServiceError("x")) as fetch, \
+                mock.patch.object(b.time, "sleep"), contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaises(b.ServiceError):
+                b.fetch_all(["SPY"], "k")
+        self.assertEqual(fetch.call_count, 2)
+
+
+class Table(unittest.TestCase):
+    ONE = [("Indices", [("SPY", "")]), ("Stocks", [])]
+
+    def test_row(self):
+        self.assertEqual(b.make_row("SPY", "", quote()),
+                         {"name": "S&P 500 (SPY)", "price": "701.25", "change": "+0.65%"})
+        self.assertEqual(b.make_row("AAPL", "", quote(close="95", previous="100")),
+                         {"name": "AAPL", "price": "95.00", "change": "−5.00%"})
+        self.assertEqual(b.make_row("AAPL", "", None)["price"], "–")
 
     def test_closed_market(self):
-        values = b.table([("SPY", "")], [], {"SPY": quote()}, NOW)
+        values = b.table(self.ONE, [], {"SPY": quote()}, NOW)
         self.assertEqual(values["updated"], "Updated Dec 25, 2:04 PM")
         self.assertEqual((values["market"], values["note"]), ("Market closed", "Prices from Thu, Dec 24"))
 
     def test_open_market_and_missing_ticker(self):
-        values = b.table([("SPY", ""), ("NOPE", "")], [], {"SPY": quote(is_market_open=True)}, NOW)
+        columns = [("", [("SPY", "")]), ("", [("NOPE", "")])]
+        values = b.table(columns, [], {"SPY": quote(is_market_open=True)}, NOW)
         self.assertEqual((values["market"], values["note"]), ("Market open", "Not found: NOPE"))
-        self.assertEqual(values["r2_price"], "–")
+        self.assertEqual(values["r9_price"], "–")
 
     def test_every_box_always_has_a_value(self):
-        values = b.table([("SPY", "")], [], {"SPY": quote()}, NOW)
-        self.assertEqual(len(values), 3 + b.ROWS * len(b.COLUMNS))
+        values = b.table(self.ONE, [], {"SPY": quote()}, NOW)
+        self.assertEqual(len(values), 5 + b.SLOTS * 3)
         self.assertTrue(all(values.values()))
-        self.assertEqual(values["r8_price"], " ")
+        self.assertEqual(values["r16_price"], " ")
 
 
 class Run(unittest.TestCase):
@@ -101,12 +130,13 @@ class Run(unittest.TestCase):
 
     def test_waits_quietly_for_keys(self):
         fetch = mock.Mock()
-        code, _ = self.run_main({}, fetch=fetch)
+        code, _ = self.run_main({}, fetch_all=fetch)
         self.assertEqual(code, 0)
         fetch.assert_not_called()
 
     def test_sends_and_keeps_prices_and_keys_out_of_the_log(self):
-        call = mock.Mock(side_effect=[{"SPY": quote(), "QQQ": quote()}, {"code": 200}])
+        everything = {s: quote() for s in ("SPY", "QQQ", "AAPL", "ANT")}
+        call = mock.Mock(side_effect=[everything, everything, {"code": 200}])
         code, log = self.run_main(self.ENV, call=call)
         self.assertEqual(code, 0)
         self.assertEqual(call.call_args[0][2]["device_id"], 42)
@@ -115,7 +145,7 @@ class Run(unittest.TestCase):
 
     def test_no_quotes_means_nothing_is_sent(self):
         push = mock.Mock()
-        code, _ = self.run_main(self.ENV, fetch=mock.Mock(side_effect=b.ServiceError("HTTP 500")), push=push)
+        code, _ = self.run_main(self.ENV, fetch_all=mock.Mock(side_effect=b.ServiceError("HTTP 500")), push=push)
         self.assertEqual(code, 1)
         push.assert_not_called()
 

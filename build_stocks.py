@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Send the Markets table to a reTerminal E1001 e-paper display.
 
-Every run: read tickers.txt, get all quotes from Twelve Data in one request,
+Every run: read tickers.txt, get the quotes from Twelve Data,
 then push the finished table to the display through SenseCraft's push API.
 
 Prices go only to the owner's own device. They are never written to this public
@@ -31,8 +31,11 @@ from build_news import load_env
 
 # ---------------------------------------------------------------- settings
 
-ROWS = 8                     # table rows on the display, and the free plan's limit per minute
-NAME_WIDTH = 16.5            # room for a name, in average letters
+ROWS = 8                     # rows in each of the two columns
+SLOTS = ROWS * 2
+BATCH = 8                    # tickers the free plan allows per minute
+MINUTE = 65                  # seconds to wait before asking for more
+NAME_WIDTH = 20              # room for a name, in average letters
 NOTE_MAX = 66                # characters that fit the line under the table
 UNKNOWN = "–"
 MINUS = "−"
@@ -52,7 +55,6 @@ INDEX_FUNDS = {
 }
 ALIASES = {word: fund for fund, (_, words) in INDEX_FUNDS.items() for word in words.split()}
 NOT_AVAILABLE = {"VIX"}
-DEFAULT_TICKERS = "\n".join(INDEX_FUNDS)
 
 # ------------------------------------------------------------- ticker list
 
@@ -65,26 +67,43 @@ def parse_symbol(text: str) -> str | None:
     return word if re.fullmatch(r"[A-Z0-9]{1,10}([.-][A-Z0-9]{1,4})?", word) else None
 
 
-def parse_tickers(text: str) -> tuple[list[tuple[str, str]], list[str]]:
-    """(ticker, chosen name) pairs, and what is wrong with the list."""
-    tickers: dict[str, str] = {}
-    problems = []
+def parse_tickers(text: str) -> tuple[list[tuple[str, list[tuple[str, str]]]], list[str]]:
+    """Two columns of (title, [(ticker, chosen name)]), and what is wrong with the list.
+
+    A line ending in a colon, such as "Stocks:", starts a column. Without any,
+    the tickers simply fill the left column and then the right.
+    """
+    columns: list[tuple[str, list[tuple[str, str]]]] = []
+    problems: list[str] = []
+    seen: set[str] = set()
     for number_, line in enumerate(text.lstrip("\ufeff").splitlines(), 1):
-        line = line.split("#")[0].strip()
+        line = "".join(c for c in line.split("#")[0].strip() if c.isprintable())
         if not line:
+            continue
+        if line.endswith(":"):
+            columns.append((" ".join(line[:-1].split())[:24], []))
             continue
         typed, _, name = line.partition(",")
         symbol = parse_symbol(typed)
         if symbol in NOT_AVAILABLE:
             problems.append(f"{symbol} is not in the free data plan")
-        elif symbol:
-            name = "".join(c for c in " ".join(name.split()) if c.isprintable())
-            tickers.setdefault(symbol, name)
-        else:
+        elif not symbol:
             problems.append(f"Line {number_} of tickers.txt is not a ticker")
-    if len(tickers) > ROWS:
-        problems.append(f"Showing the first {ROWS} of {len(tickers)} tickers")
-    return list(tickers.items())[:ROWS], problems
+        elif symbol not in seen:
+            seen.add(symbol)
+            if not columns:
+                columns.append(("", []))
+            columns[-1][1].append((symbol, " ".join(name.split())))
+    if len(columns) == 1:
+        title, tickers = columns[0]
+        columns = [(title, tickers[:ROWS]), ("", tickers[ROWS:])]
+    columns = (columns + [("", []), ("", [])])[:2] if len(columns) < 2 else [
+        columns[0], (columns[1][0], [t for _, tickers in columns[1:] for t in tickers])]
+    shown = [(title, tickers[:ROWS]) for title, tickers in columns]
+    extra = len(seen) - sum(len(tickers) for _, tickers in shown)
+    if extra:
+        problems.append(f"No room for {extra} more (8 per column)")
+    return shown, problems
 
 
 # ------------------------------------------------------------------ quotes
@@ -113,6 +132,22 @@ def number(value) -> float | None:
     except (TypeError, ValueError):
         return None
     return result if math.isfinite(result) else None
+
+
+def fetch_all(symbols: list[str], key: str) -> dict[str, dict]:
+    """All quotes, a batch per minute. Fails as a whole, so rows never mix old and new."""
+    quotes: dict[str, dict] = {}
+    for start in range(0, len(symbols), BATCH):
+        if start:
+            time.sleep(MINUTE)
+        batch = symbols[start:start + BATCH]
+        try:
+            quotes.update(fetch(batch, key))
+        except ServiceError as error:
+            print(f"Twelve Data: {error}, trying once more")
+            time.sleep(MINUTE)
+            quotes.update(fetch(batch, key))
+    return quotes
 
 
 def fetch(symbols: list[str], key: str) -> dict[str, dict]:
@@ -163,34 +198,23 @@ def fit_name(text: str) -> str:
     return text.rstrip(" ,.&-(") + "…"
 
 
-COLUMNS = ("name", "symbol", "price", "change", "change_pct", "open", "prev_close",
-           "day_high", "day_low", "high_52w", "low_52w", "range_52w")
-
-
 def make_row(symbol: str, name: str, quote: dict | None) -> dict[str, str]:
     q = quote or {}
-    year = q.get("fifty_two_week") or {}
+    name = name or INDEX_FUNDS.get(symbol, ("",))[0]
     price, previous = number(q.get("close")), number(q.get("previous_close"))
-    high, low = number(year.get("high")), number(year.get("low"))
-    change = price - previous if price and previous else None
-    place = (price - low) / (high - low) * 100 if price and high and low and high > low else None
+    percent = (price / previous - 1) * 100 if price and previous else None
     return {
-        "name": fit_name(name or INDEX_FUNDS.get(symbol, ("",))[0] or q.get("name") or symbol),
-        "symbol": symbol,
+        # Funds that stand in for an index say so: "S&P 500 (SPY)".
+        "name": fit_name(f"{name} ({symbol})" if name else symbol),
         "price": money(price),
-        "change": signed(change, 4 if price and price < 1 else 2),
-        "change_pct": signed(change / previous * 100 if change is not None else None, unit="%"),
-        "open": money(number(q.get("open"))), "prev_close": money(previous),
-        "day_high": money(number(q.get("high"))), "day_low": money(number(q.get("low"))),
-        "high_52w": money(high), "low_52w": money(low),
-        "range_52w": UNKNOWN if place is None else f"{max(0, min(100, place)):.0f}%",
+        "change": signed(percent, unit="%"),
     }
 
 
-def table(tickers: list[tuple[str, str]], problems: list[str], quotes: dict[str, dict],
-          now: datetime) -> dict[str, str]:
-    """Every value on the page under a simple name such as r1_price."""
-    missing = [s for s, _ in tickers if s not in quotes]
+def table(columns: list[tuple[str, list[tuple[str, str]]]], problems: list[str],
+          quotes: dict[str, dict], now: datetime) -> dict[str, str]:
+    """Every value on the page under a simple name: r1 to r8 on the left, r9 to r16 on the right."""
+    missing = [s for _, tickers in columns for s, _ in tickers if s not in quotes]
     if missing:
         problems = [f"Not found: {', '.join(missing)}", *problems]
     is_open = any(q.get("is_market_open") is True for q in quotes.values())
@@ -205,11 +229,13 @@ def table(tickers: list[tuple[str, str]], problems: list[str], quotes: dict[str,
         "market": "Market open" if is_open else "Market closed",
         "note": note if len(note) <= NOTE_MAX else note[: NOTE_MAX - 1].rstrip(" ,") + "…",
     }
-    rows = [make_row(symbol, name, quotes.get(symbol)) for symbol, name in tickers]
-    rows += [dict.fromkeys(COLUMNS, "") for _ in range(ROWS - len(rows))]
-    for n, row in enumerate(rows, 1):
-        # A space, not nothing, so an unused row does not show its old values.
-        values.update({f"r{n}_{column}": row[column] or " " for column in COLUMNS})
+    for side, (title, tickers) in enumerate(columns):
+        values[f"title{side + 1}"] = title
+        for n in range(ROWS):
+            row = (make_row(*tickers[n], quotes.get(tickers[n][0])) if n < len(tickers)
+                   else {"name": "", "price": "", "change": ""})
+            values.update({f"r{side * ROWS + n + 1}_{k}": v for k, v in row.items()})
+    # A space, not nothing, so an unused box does not show its old value.
     return {k: v or " " for k, v in values.items()}
 
 
@@ -235,24 +261,20 @@ def main() -> int:
         print(f"Nothing to do yet: {' and '.join(absent)} not set")
         return 0
     text = (here / "tickers.txt").read_text(encoding="utf-8", errors="replace")
-    tickers, problems = parse_tickers(text)
-    if not tickers:
-        tickers, _ = parse_tickers(DEFAULT_TICKERS)
-        problems.append("No tickers in tickers.txt, showing the main ones")
-
-    quotes: dict[str, dict] = {}
-    for attempt in (1, 2):
-        try:
-            quotes = fetch([s for s, _ in tickers], settings["TWELVE_DATA_API_KEY"])
-            break
-        except ServiceError as error:
-            print(f"Twelve Data: {error}")
-            if attempt == 1:
-                time.sleep(65)  # the free plan counts requests per minute
+    columns, problems = parse_tickers(text)
+    symbols = [symbol for _, tickers in columns for symbol, _ in tickers]
+    if not symbols:
+        print("tickers.txt has no tickers, so the display keeps its last figures")
+        return 1
+    try:
+        quotes = fetch_all(symbols, settings["TWELVE_DATA_API_KEY"])
+    except ServiceError as error:
+        print(f"Twelve Data: {error}")
+        quotes = {}
     if not quotes:
         print("No quotes, so the display keeps its last figures")
         return 1
-    values = table(tickers, problems, quotes, datetime.now(timezone.utc))
+    values = table(columns, problems, quotes, datetime.now(timezone.utc))
     if preview:
         print(json.dumps(values, ensure_ascii=False, indent=1))
         return 0
@@ -262,7 +284,7 @@ def main() -> int:
         print(f"SenseCraft: {error}")
         return 1
     # Counts and tickers only: these logs are public.
-    print(f"Sent {len(quotes)} of {len(tickers)} tickers: {', '.join(quotes)}")
+    print(f"Sent {len(quotes)} of {len(symbols)} tickers: {', '.join(quotes)}")
     return 0
 
 
