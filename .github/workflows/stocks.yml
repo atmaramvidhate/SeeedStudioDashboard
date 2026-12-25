@@ -1,0 +1,32 @@
+name: Update markets
+
+on:
+  schedule:
+    # Every 30 minutes, away from the busy top of the hour (times are UTC).
+    - cron: "7,37 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["build_stocks.py", "test_build_stocks.py", "tickers.txt", ".github/workflows/stocks.yml"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stocks
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test
+        run: python3 -m unittest test_build_stocks
+      # Prices go straight to the display. Nothing is published or logged.
+      - name: Update
+        env:
+          TWELVE_DATA_API_KEY: ${{ secrets.TWELVE_DATA_API_KEY }}
+          SENSECRAFT_API_KEY: ${{ secrets.SENSECRAFT_API_KEY }}
+          SENSECRAFT_DEVICE_ID: "20248381"
+        run: python3 build_stocks.py

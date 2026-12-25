@@ -1,0 +1,13 @@
+# Tickers on the Markets page, one per line, in the order they are shown.
+# The page has room for 8. A name to show can follow a comma (optional).
+#
+# Any US stock or ETF works, such as AAPL or VTI.
+# The free data plan has no raw index levels, so indices are shown through
+# the fund that follows them. Typing SPX, NDX, IXIC, DJI or RUT picks it for you.
+
+SPY, S&P 500
+QQQ, Nasdaq 100
+DIA, Dow Jones
+IWM, Russell 2000
+VTI, Total US market
+VXUS, Outside the US
