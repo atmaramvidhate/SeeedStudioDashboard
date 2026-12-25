@@ -35,10 +35,12 @@ PAGES = 4                    # sets of three stories that take turns on the disp
 SLOTS = ("lead", "top", "bottom")
 TOTAL = PAGES * len(SLOTS)   # stories in one edition
 
-TITLE_MAX = 70               # characters that fit the headline boxes
+TITLE_ASK = 64               # headline length to ask for
+TITLE_MAX = 85               # longest headline that fits the boxes
 LEAD_MAX = 290               # main story text
 BRIEF_MAX = 160              # side story text
 
+STATE_VERSION = 2            # raise this to have every story written again
 CANDIDATE_HOURS = 36         # ignore feed items older than this
 STORY_HOURS = 36             # a story leaves the display after this
 MIN_TOPIC_IMPORTANCE = 4     # a topic is only guaranteed a slot above this
@@ -277,7 +279,8 @@ Do this:
 2. If a group is about a current story, put that story's id in "existing" and update it. \
 Otherwise use "" for "existing".
 3. Leave out items that are not about AI, are ads, opinion filler, how-to guides or routine \
-enterprise software announcements, or are not worth a busy reader's time. Pick at most 20 stories.
+enterprise software announcements, or are not worth a busy reader's time. Pick at most 20 stories. The display still has room for about {needed} \
+new ones: if there are not enough big ones, add solid smaller ones and score them honestly.
 4. Give each story one topic:
    - Models & Tools: new models, products, features, open-source releases, developer tools
    - Business: funding, deals, earnings, markets, chips supply, jobs, company strategy
@@ -350,7 +353,7 @@ def edit_with_gemini(key: str, items: list[dict], stories: list[dict]) -> list[d
     )
     current = "\n".join(f"{s['id']}: {s['title']}" for s in stories) or "(none)"
     # The template holds no other braces, so format() is safe with untrusted values.
-    prompt = PROMPT.format(title=TITLE_MAX, lead=LEAD_MAX, brief=BRIEF_MAX,
+    prompt = PROMPT.format(title=TITLE_ASK, needed=max(0, TOTAL + 2 - len(stories)), lead=LEAD_MAX, brief=BRIEF_MAX,
                            current=current, items=listing)
     models = [m.strip() for m in (os.environ.get("GEMINI_MODELS") or DEFAULT_MODELS).split(",")]
     for model in filter(None, models):
@@ -425,7 +428,7 @@ def plain_stories(items: list[dict]) -> list[dict]:
             topic, importance = DECODER_TOPICS.get(category, "Models & Tools"), 6
         stories.append({
             "id": item["key"], "topic": topic, "importance": importance,
-            "title": fit(item["title"], 90), "lead": fit(item["summary"], LEAD_MAX),
+            "title": fit(item["title"], TITLE_MAX), "lead": fit(item["summary"], LEAD_MAX),
             "brief": fit(item["summary"], BRIEF_MAX), "time": item["time"],
             "first_seen": item["time"], "ai": False,
             "links": [{"source": item["source"], "url": item["url"]}],
@@ -547,6 +550,8 @@ def load_env(path: Path) -> None:
 def load_state(path: Path) -> dict:
     try:
         state = json.loads(path.read_text())
+        if state["version"] != STATE_VERSION:
+            raise ValueError("older format")
         return {"stories": state["stories"], "seen": state["seen"], "slots": state["slots"]}
     except (OSError, ValueError, KeyError, TypeError):
         return {"stories": [], "seen": {}, "slots": {}}
@@ -584,7 +589,8 @@ def build(items: list[dict], state: dict, key: str, now: datetime) -> tuple[dict
         raise SystemExit("No stories found; keeping the last edition.")
     layout = lay_out(choose(pool, now), state["slots"])
     slots = {story["id"]: slot for slot, story in reversed(layout.items())}
-    return edition(layout, now), {"stories": stories, "seen": seen, "slots": slots}
+    return edition(layout, now), {
+        "version": STATE_VERSION, "stories": stories, "seen": seen, "slots": slots}
 
 
 def main() -> None:
