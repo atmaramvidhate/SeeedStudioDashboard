@@ -1,0 +1,49 @@
+name: Build AI news
+
+on:
+  schedule:
+    # Every 30 minutes, away from the busy top of the hour (times are UTC).
+    - cron: "11,41 * * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["build_news.py", "test_build_news.py", ".github/workflows/news.yml"]
+
+permissions:
+  contents: write   # to publish news.json on the data branch
+
+concurrency:
+  group: news
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Test
+        run: python3 -m unittest
+
+      - name: Get the last edition
+        run: |
+          mkdir out
+          if git fetch --depth 1 origin data; then
+            git show FETCH_HEAD:state.json > out/state.json || rm -f out/state.json
+          fi
+
+      - name: Build
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODELS: ${{ vars.GEMINI_MODELS }}
+        run: python3 build_news.py out
+
+      # The data branch holds one commit, replaced on every run, so it never grows.
+      - name: Publish
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          export GIT_INDEX_FILE="$RUNNER_TEMP/data-index"
+          git --work-tree=out add --force news.json state.json
+          commit=$(git commit-tree "$(git write-tree)" -m "News edition")
+          git push --quiet --force origin "$commit:refs/heads/data"
