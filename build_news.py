@@ -497,25 +497,32 @@ def lay_out(chosen: list[dict], previous: dict[str, str]) -> dict[str, dict]:
     return layout
 
 
-def current_page(layout: dict[str, dict], now: datetime) -> int:
+def current_page(layout: dict[str, dict], now: datetime, shown: list[int] = ()) -> int:
     """Which set of three the display shows now.
 
     A big story that just broke leads one edition. Otherwise the sets take turns, in
     an order that differs from the last one whether the display comes back
     after 30 minutes or, when it alternates with another page, after an hour.
+    The set shown last (the end of `shown`) never comes up twice in a row.
     """
     fresh = [
         (score(layout[f"{p}.lead"], now), p) for p in range(PAGES)
         if layout[f"{p}.lead"]["importance"] >= 8
         and now - parse_time(layout[f"{p}.lead"]["first_seen"]) <= timedelta(minutes=20)
     ]
-    if fresh and len(fresh) < PAGES:
+    last = shown[-1] if shown else None
+    if fresh and len(fresh) < PAGES and max(fresh)[1] != last:
         return max(fresh)[1]
     turn = int(now.timestamp() // 1800)
-    return (turn // 2 + (turn % 2) * (PAGES // 2)) % PAGES
+    page = (turn // 2 + (turn % 2) * (PAGES // 2)) % PAGES
+    if page != last:
+        return page
+    # Runs drift, so two can fall in one turn: show the set not seen for longest.
+    return min((p for p in range(PAGES) if p != last),
+               key=lambda p: max((n for n, s in enumerate(shown) if s == p), default=-1))
 
 
-def edition(layout: dict[str, dict], now: datetime) -> dict:
+def edition(layout: dict[str, dict], now: datetime, page_now: int) -> dict:
     local = now.astimezone(TIMEZONE)
     clock = local.strftime("%I:%M %p").lstrip("0")
     pages = []
@@ -531,7 +538,7 @@ def edition(layout: dict[str, dict], now: datetime) -> dict:
         pages.append(page)
     return {"updated": f"Updated {local:%b} {local.day}, {clock}",
             "updated_utc": now.isoformat(timespec="seconds"),
-            "now": pages[current_page(layout, now)], "pages": pages}
+            "now": pages[page_now], "pages": pages}
 
 
 # --------------------------------------------------------------------- run
@@ -552,9 +559,10 @@ def load_state(path: Path) -> dict:
         state = json.loads(path.read_text())
         if state["version"] != STATE_VERSION:
             raise ValueError("older format")
-        return {"stories": state["stories"], "seen": state["seen"], "slots": state["slots"]}
+        return {"stories": state["stories"], "seen": state["seen"], "slots": state["slots"],
+                "shown": state.get("shown", [])}
     except (OSError, ValueError, KeyError, TypeError):
-        return {"stories": [], "seen": {}, "slots": {}}
+        return {"stories": [], "seen": {}, "slots": {}, "shown": []}
 
 
 def build(items: list[dict], state: dict, key: str, now: datetime) -> tuple[dict, dict]:
@@ -589,8 +597,11 @@ def build(items: list[dict], state: dict, key: str, now: datetime) -> tuple[dict
         raise SystemExit("No stories found; keeping the last edition.")
     layout = lay_out(choose(pool, now), state["slots"])
     slots = {story["id"]: slot for slot, story in reversed(layout.items())}
-    return edition(layout, now), {
-        "version": STATE_VERSION, "stories": stories, "seen": seen, "slots": slots}
+    shown = state.get("shown", [])
+    page = current_page(layout, now, shown)
+    return edition(layout, now, page), {
+        "version": STATE_VERSION, "stories": stories, "seen": seen, "slots": slots,
+        "shown": (shown + [page])[-8:]}
 
 
 def main() -> None:
